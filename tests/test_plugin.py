@@ -1,0 +1,172 @@
+"""The Binary Ninja commands, settings and reporting, driven through the fake API."""
+
+from __future__ import annotations
+
+import json
+
+import binaryninja as bn
+import pytest
+
+from rpc_opnum_range_gap import plugin
+
+CVE_INTERFACE = {"opnum_count": 75, "callback_guards": [{"operand": "ProcNum", "relation": "range",
+                                                         "lo": 64, "hi": 73}]}
+
+
+@pytest.fixture(autouse=True)
+def _settings():
+    plugin._register_settings()
+    yield
+
+
+@pytest.fixture
+def ui():
+    bn.STATE["ui"] = True
+    yield
+    bn.STATE["ui"] = False
+
+
+def _write(tmp_path, name, obj):
+    path = tmp_path / name
+    path.write_text(json.dumps(obj), encoding="utf-8")
+    return str(path)
+
+
+def test_settings_registered_and_read():
+    assert bn.Settings().contains(plugin._key("combine"))
+    assert plugin._setting_string("combine") == "union"
+    assert plugin._setting_bool("showReport") is True
+    bn.Settings().set_string(plugin._key("combine"), "intersection")
+    bn.Settings().set_bool(plugin._key("showReport"), False)
+    assert plugin._setting_string("combine") == "intersection"
+    assert plugin._setting_bool("showReport") is False
+
+
+def test_settings_defaults_when_backend_fails(monkeypatch):
+    monkeypatch.setattr(bn.Settings, "get_bool", lambda self, key, resource=None: 1 / 0)
+    monkeypatch.setattr(bn.Settings, "get_string", lambda self, key, resource=None: 1 / 0)
+    assert plugin._setting_bool("showReport") is True
+    assert plugin._setting_string("combine") == "union"
+
+
+def test_settings_registration_failure_is_logged(monkeypatch):
+    bn.Settings.reset()
+    monkeypatch.setattr(bn.Settings, "register_setting", lambda self, key, properties: False)
+    plugin._register_settings()
+    assert sum("could not be registered" in t for _l, t, _g in bn.LOG) == len(plugin.SETTINGS)
+
+
+def test_analyze_from_text_reports(ui):
+    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    bv = bn.BinaryView(b"\x00" * 16, filename="srvsvc.dll")
+    report = plugin.analyze_from_text(bv)
+    assert report is not None and report.uncovered_count == 65 and 74 in report.uncovered.to_list()
+    view, title, markdown, _plain = bn.REPORTS[-1]
+    assert view is bv and title.endswith("pasted description")
+    assert "Uncovered opnums" in markdown and "74" in markdown
+
+
+def test_analyze_from_text_cancelled():
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
+
+
+def test_analyze_from_text_empty_is_an_error():
+    bn.queue_response("get_text_line_input", "   ")
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
+    assert any("no interface description" in t for _l, t, _g in bn.LOG)
+
+
+def test_analyze_from_text_invalid_json_is_an_error():
+    bn.queue_response("get_text_line_input", "{not json")
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
+    assert any("not valid JSON" in t for _l, t, _g in bn.LOG)
+
+
+def test_analyze_from_text_invalid_interface_is_an_error():
+    bn.queue_response("get_text_line_input", json.dumps({"opnum_count": -1}))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
+    assert any("is invalid" in t for _l, t, _g in bn.LOG)
+
+
+def test_combine_setting_applies_when_description_is_silent():
+    bn.Settings().set_string(plugin._key("combine"), "intersection")
+    interface = {"opnum_count": 10, "callback_guards": [{"relation": ">=", "lo": 2}, {"relation": "<=", "hi": 5}]}
+    bn.queue_response("get_text_line_input", json.dumps(interface))
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report.combine == "intersection" and report.enforced.to_list() == [2, 3, 4, 5]
+
+
+def test_analyze_from_file_reports(tmp_path, ui):
+    path = _write(tmp_path, "iface.json", CVE_INTERFACE)
+    bn.queue_response("get_open_filename_input", path)
+    report = plugin.analyze_from_file(bn.BinaryView(b""))
+    assert report is not None and report.uncovered_count == 65
+
+
+def test_analyze_from_file_cancelled():
+    bn.queue_response("get_open_filename_input", "")
+    assert plugin.analyze_from_file(bn.BinaryView(b"")) is None
+
+
+def test_analyze_from_file_unreadable(tmp_path):
+    bn.queue_response("get_open_filename_input", str(tmp_path / "missing.json"))
+    assert plugin.analyze_from_file(bn.BinaryView(b"")) is None
+    assert any("could not read" in t for _l, t, _g in bn.LOG)
+
+
+def test_show_report_off_logs_plaintext():
+    bn.Settings().set_bool(plugin._key("showReport"), False)
+    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report is not None and not bn.REPORTS
+    assert any("Uncovered (escaping) opnums" in t for _l, t, _g in bn.LOG)
+
+
+def test_export_writes_result(tmp_path):
+    path = _write(tmp_path, "iface.json", CVE_INTERFACE)
+    out = tmp_path / "result.json"
+    bn.queue_response("get_open_filename_input", path)
+    bn.queue_response("get_save_filename_input", str(out))
+    written = plugin.analyze_file_and_export(bn.BinaryView(b"", filename="srvsvc.dll"))
+    assert written == str(out)
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["uncovered_opnums"][-1] == 74 and result["per_opnum_verdict"]["74"] == "uncovered"
+    assert result["per_opnum_verdict"]["64"] == "covered"
+
+
+def test_export_cancelled_before_file(tmp_path):
+    bn.queue_response("get_open_filename_input", "")
+    assert plugin.analyze_file_and_export(bn.BinaryView(b"")) is None
+
+
+def test_export_cancelled_before_output(tmp_path):
+    path = _write(tmp_path, "iface.json", CVE_INTERFACE)
+    bn.queue_response("get_open_filename_input", path)
+    bn.queue_response("get_save_filename_input", "")
+    assert plugin.analyze_file_and_export(bn.BinaryView(b"")) is None
+
+
+def test_export_invalid_interface(tmp_path):
+    path = _write(tmp_path, "iface.json", {"opnum_count": 0})
+    bn.queue_response("get_open_filename_input", path)
+    assert plugin.analyze_file_and_export(bn.BinaryView(b"")) is None
+    assert any("is invalid" in t for _l, t, _g in bn.LOG)
+
+
+def test_safe_wrapper_catches_exceptions(monkeypatch, ui):
+    monkeypatch.setattr(plugin, "analyze_from_text", lambda bv: 1 / 0)
+    wrapped = plugin._safe(plugin.analyze_from_text)
+    assert wrapped(bn.BinaryView(b"")) is None
+    assert any("failed" in t for lvl, t, _g in bn.LOG if lvl == "error")
+
+
+def test_guard_never_raises():
+    guard = plugin._guard(lambda bv: 1 / 0)
+    assert guard(None) is False
+
+
+def test_report_without_ui_logs_plaintext():
+    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report is not None and not bn.REPORTS
+    assert any("Dispatch table: 75 opnums" in t for _l, t, _g in bn.LOG)
