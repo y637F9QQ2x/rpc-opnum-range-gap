@@ -1,9 +1,9 @@
 """Binary Ninja registration for RPC Opnum Range-Gap Finder: settings and commands.
 
 The plugin exposes the range-gap analysis in the UI.  The caller supplies an interface
-description - the dispatch-table opnum count and the ProcNum range/relation guards extracted
-from the security callback by the research workflow's deep verbs - as JSON, in a file or typed
-in; the plugin runs the pure core and shows which opnums escape the range restriction.  Each
+description (the dispatch-table opnum count and the ProcNum range/relation guards read from the
+security callback) as JSON, in a file or pasted in; the plugin runs the pure core and shows which
+opnums escape the range restriction.  Each
 command reports to the log and the status bar; with a UI it shows a Markdown report, and
 failures open a message box.  :func:`register` is idempotent.
 """
@@ -124,12 +124,29 @@ def _log_warnings(warnings: Tuple[str, ...]) -> None:
     adapter.log("warn", "\n".join(lines))
 
 
+def _log_dead_guards(warnings: Tuple[str, ...]) -> None:
+    """One warn line for the guards that gate no opnum: the count and the first few."""
+    if not warnings:
+        return
+    shown = warnings[:MAX_LOGGED_WARNINGS]
+    more = len(warnings) - len(shown)
+    lines = [f"{len(warnings)} opnum guard note(s): these gate no opnum of the dispatch table:"]
+    lines.extend(f"  - {warning}" for warning in shown)
+    if more:
+        lines.append(f"  ... and {more} more; the full list is in the report and the exported result")
+    adapter.log("warn", "\n".join(lines))
+
+
 def _present(bv: Any, report: adapter.GapReport, title: str, markdown: str, plaintext: str) -> None:
     """Log the summary and show (or log) the report; called on the UI thread when there is a UI."""
     summary = (f"{title}: {report.uncovered_count} of {report.opnum_count} opnums escape the range "
                f"restriction (guards folded: {report.guard_count}, {report.combine})")
+    if report.baseline_opnum_count is not None:
+        summary += (f"; {report.added_uncovered.cardinality()} of the {report.added.cardinality()} opnums "
+                    f"added since the baseline ({report.baseline_opnum_count}) escape it")
     adapter.log("info", summary)
     _log_warnings(report.warnings)
+    _log_dead_guards(report.dead_warnings)
     if _setting_bool("showReport"):
         adapter.show_report(bv, title, markdown, plaintext)
     else:
@@ -187,7 +204,7 @@ def _report_work(bv: Any, load: Callable[[], str], source: str, combine: str) ->
         text = load()
         report = _analyze(task, text, combine)
         title = f"{TITLE}: {source}"
-        markdown, plaintext, _result = adapter.report_for(report, title)
+        markdown, plaintext = adapter.render_report(report, title)
         task.step("showing the report")
         _on_main(functools.partial(_present, bv, report, title, markdown, plaintext))
         task.result = report
@@ -212,9 +229,27 @@ def analyze_from_file(bv: Any) -> Optional[adapter.GapReport]:
     return _start("analyzing", work)
 
 
+_PASTE_PROMPT = "Interface description (JSON)"
+
+
+def _ask_description() -> Optional[Any]:
+    """Ask for a pasted description: a multi-line field with a UI, a text line without one.
+
+    A pretty-printed JSON description spans several lines, which a one-line field cannot take;
+    Binary Ninja's multi-line form field is not supported on the command line, so headless runs
+    keep the text-line prompt.  ``None`` means the user cancelled.
+    """
+    if _ui():
+        field = bn.MultilineTextField(_PASTE_PROMPT)
+        if not bn.get_form_input([field], TITLE):
+            return None
+        return field.result
+    return bn.get_text_line_input(_PASTE_PROMPT, TITLE)
+
+
 def analyze_from_text(bv: Any) -> Optional[adapter.GapReport]:
     """Command: paste a JSON interface description and analyze it."""
-    text = bn.get_text_line_input("Interface description (JSON)", TITLE)
+    text = _ask_description()
     if text is None:
         return None
     if isinstance(text, bytes):
@@ -255,7 +290,7 @@ def analyze_file_and_export(bv: Any) -> Optional[str]:
         task.step("reading the interface description")
         text = adapter.read_interface_file(path)
         report = _analyze(task, text, combine)
-        _, _, result = adapter.report_for(report, TITLE)
+        result = adapter.result_for(report)
         payload = json.dumps(result, indent=2) + "\n"
         task.step("writing the result")
         _on_main(functools.partial(_write_export, task, bv, report, payload))

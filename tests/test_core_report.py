@@ -79,3 +79,64 @@ def test_plaintext_report_without_warnings():
     text = plaintext_report(analyze_interface(CVE), "srvsvc")
     assert "Warnings:" not in text
     assert "Enforced (gated) opnums: 10 [64-73]" in text
+
+
+DEAD = {"opnum_count": 75, "callback_guards": [{"relation": "range", "lo": 64, "hi": 73},
+                                               {"relation": "range", "lo": 80, "hi": 90}]}
+BASELINE = dict(CVE, baseline_opnum_count=74)
+
+
+def test_to_dict_lists_dead_guards_and_their_warnings():
+    result = to_dict(analyze_interface(DEAD))
+    assert result["dead_guards"] == [{"index": 1, "operand": None, "relation": "range",
+                                      "reason": "gates no opnum of the dispatch table"}]
+    assert len(result["warnings"]) == 1 and "gates no opnum" in result["warnings"][0]
+    assert result["skipped_guards"] == []
+
+
+def test_to_dict_without_a_baseline_has_no_baseline_keys():
+    result = to_dict(analyze_interface(CVE))
+    assert result["dead_guards"] == []
+    assert not [key for key in result if key.startswith(("baseline", "added"))]
+
+
+def test_to_dict_with_a_baseline():
+    result = to_dict(analyze_interface(BASELINE))
+    assert result["baseline_opnum_count"] == 74
+    assert result["added_intervals"] == [[74, 74]] and result["added_count"] == 1
+    assert result["added_uncovered_opnums"] == [74] and result["added_uncovered_intervals"] == [[74, 74]]
+    assert result["added_uncovered_count"] == 1
+    # The earlier keys are unchanged by the baseline.
+    assert result["uncovered_count"] == 65 and result["uncovered_intervals"] == [[0, 63], [74, 74]]
+
+
+def test_markdown_report_with_a_baseline():
+    markdown = markdown_report(analyze_interface(BASELINE), "srvsvc")
+    assert "## Added since the baseline and uncovered" in markdown
+    assert "Baseline dispatch table: 74 opnums" in markdown
+
+
+def test_markdown_report_with_a_baseline_and_nothing_added():
+    markdown = markdown_report(analyze_interface(dict(CVE, baseline_opnum_count=75)), "srvsvc")
+    assert "no opnum was added since the baseline" in markdown
+    assert "## Added since the baseline" not in markdown
+
+
+def test_markdown_report_with_added_opnums_all_covered():
+    report = analyze_interface({"opnum_count": 80, "baseline_opnum_count": 74,
+                                "callback_guards": [{"relation": ">=", "lo": 64}]})
+    markdown = markdown_report(report, "iface")
+    assert "added since: 6" in markdown and "## Added since the baseline" not in markdown
+
+
+def test_markdown_report_lists_dead_guards():
+    markdown = markdown_report(analyze_interface(DEAD), "iface")
+    assert "## Guards that gate no opnum" in markdown and "guard \\#1" in markdown
+    assert "## Guards that gate no opnum" not in markdown_report(analyze_interface(CVE), "iface")
+
+
+def test_plaintext_report_with_dead_guards_and_a_baseline():
+    text = plaintext_report(analyze_interface(dict(DEAD, baseline_opnum_count=70)), "iface")
+    assert "Warnings:" in text and "gates no opnum" in text
+    assert "Added and uncovered (escaping) opnums: 1 [74]" in text
+    assert "added since: 5 [70-74]" in text

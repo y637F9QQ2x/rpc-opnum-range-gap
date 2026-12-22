@@ -174,3 +174,95 @@ def test_interval_construction_raises_only_parse_error():
         pairs = interval_set.pairs()
         for (lo1, hi1), (lo2, hi2) in zip(pairs, pairs[1:]):
             assert lo1 <= hi1 and hi1 + 1 < lo2
+
+
+STRICT_RELATIONS = ["<", ">", "<=", ">=", "==", "range", "!=", "=<", "", None]
+
+
+def _random_bound(rng):
+    """Integers, well-formed hex strings and near-miss strings (the hex parser's mutation surface)."""
+    roll = rng.random()
+    if roll < 0.35:
+        return rng.randrange(-20, 200)
+    if roll < 0.7:
+        prefix = rng.choice(["0x", "0X"])
+        return prefix + format(rng.randrange(0, 0x200), rng.choice(["x", "X", "04x"]))
+    text = "0x" + format(rng.randrange(0, 1 << 40), "x")
+    mutation = rng.randrange(6)
+    if mutation == 0:  # flip one character
+        pos = rng.randrange(len(text))
+        text = text[:pos] + chr(rng.randrange(32, 127)) + text[pos + 1:]
+    elif mutation == 1:  # truncate
+        text = text[:rng.randrange(len(text) + 1)]
+    elif mutation == 2:  # inflate the digit run
+        text = text + "f" * rng.randrange(1, 40)
+    elif mutation == 3:
+        text = " " + text
+    elif mutation == 4:
+        text = "-" + text
+    else:
+        text = rng.choice(["", "x", "0x", "1e3", "\u0661", True, 2.5, None, [], {}])
+    return text
+
+
+def _hex_value(value):
+    if isinstance(value, str) and value[:2] in ("0x", "0X") and 1 <= len(value) - 2 <= 8 and \
+            all(c in "0123456789abcdefABCDEF" for c in value[2:]):
+        return int(value[2:], 16)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def test_strict_relations_hex_bounds_and_baseline_raise_only_parse_error():
+    rng = random.Random(0x4A49)
+    produced = 0
+    for _ in range(ITERATIONS):
+        count = rng.choice([rng.randrange(1, 300), 1, MAX_OPNUMS])
+        guards = []
+        for _g in range(rng.randrange(5)):
+            guard = {"relation": rng.choice(STRICT_RELATIONS)}
+            if rng.random() < 0.9:
+                guard["lo"] = _random_bound(rng)
+            if rng.random() < 0.9:
+                guard["hi"] = _random_bound(rng)
+            if rng.random() < 0.3:
+                guard["operand"] = rng.choice(OPERANDS)
+            guards.append(guard)
+        interface = {"opnum_count": count, "callback_guards": guards,
+                     "combine": rng.choice(["union", "intersection"])}
+        if rng.random() < 0.5:
+            interface["baseline_opnum_count"] = rng.choice([rng.randrange(-3, 400), None, "x", True, MAX_OPNUMS + 1])
+        try:
+            report = analyze_interface(interface)
+            result = rpc_opnum_range_gap(interface)
+        except ParseError:
+            continue
+        produced += 1
+        domain_hi = count - 1
+        assert report.enforced_count + report.uncovered_count == count
+        assert len(result["warnings"]) == len(result["skipped_guards"]) + len(report.dead_warnings)
+        for entry in result["dead_guards"]:
+            guard = guards[entry["index"]]
+            relation = guard["relation"]
+            lo, hi = _hex_value(guard.get("lo")), _hex_value(guard.get("hi"))
+            # A guard reported dead really gates no opnum of the domain.
+            if relation == "==":
+                value = lo if guard.get("lo") is not None else hi
+                assert not 0 <= value <= domain_hi
+            elif relation in ("<", "<="):
+                bound = hi if guard.get("hi") is not None else lo
+                assert bound - (1 if relation == "<" else 0) < 0
+            elif relation in (">", ">="):
+                bound = lo if guard.get("lo") is not None else hi
+                assert bound + (1 if relation == ">" else 0) > domain_hi
+            else:
+                assert hi < 0 or lo > domain_hi
+        baseline = interface.get("baseline_opnum_count")
+        if baseline is None:
+            assert "added_count" not in result
+        else:
+            assert result["added_count"] == max(0, count - baseline)
+            assert set(result["added_uncovered_opnums"]) <= set(result["uncovered_opnums"])
+            assert all(opnum >= baseline for opnum in result["added_uncovered_opnums"])
+    assert produced > ITERATIONS // 10

@@ -40,7 +40,7 @@ pytestmark = pytest.mark.skipif(API is None, reason="no Binary Ninja Python API 
 MODULE_FUNCTIONS = {
     "log.py": ["log_debug", "log_info", "log_warn", "log_error"],
     "interaction.py": ["get_open_filename_input", "get_save_filename_input", "get_text_line_input",
-                       "show_message_box", "show_markdown_report"],
+                       "get_form_input", "show_message_box", "show_markdown_report"],
     "__init__.py": ["core_ui_enabled"],
     "mainthread.py": ["execute_on_main_thread"],
 }
@@ -49,10 +49,12 @@ CLASS_METHODS = {
     ("plugin.py", "BackgroundTaskThread"): ["__init__", "run", "start", "join"],
     ("settings.py", "Settings"): ["register_group", "register_setting", "contains", "get_bool", "get_string"],
     ("binaryview.py", "BinaryView"): ["show_markdown_report"],
+    ("interaction.py", "MultilineTextField"): ["__init__"],
 }
 CLASS_ATTRIBUTES = {
     ("binaryview.py", "BinaryView"): ["file"],
     ("filemetadata.py", "FileMetadata"): ["filename"],
+    ("interaction.py", "MultilineTextField"): ["result"],
 }
 ENUMS = ["MessageBoxButtonSet", "MessageBoxIcon"]
 
@@ -155,6 +157,8 @@ def test_plugin_call_sites_fit_the_real_signatures():
         "get_open_filename_input": ("interaction.py", None, "get_open_filename_input"),
         "get_save_filename_input": ("interaction.py", None, "get_save_filename_input"),
         "get_text_line_input": ("interaction.py", None, "get_text_line_input"),
+        "get_form_input": ("interaction.py", None, "get_form_input"),
+        "MultilineTextField": ("interaction.py", "MultilineTextField", "__init__"),
     }
     seen = set()
     for source in SOURCES:
@@ -173,3 +177,4 @@ def test_plugin_call_sites_fit_the_real_signatures():
             assert len(node.args) <= len(params), (name, params)
             assert all(k.arg in params for k in node.keywords), (name, params)
     assert {"show_message_box", "get_open_filename_input", "get_text_line_input"} <= seen
+    assert {"get_form_input", "MultilineTextField"} <= seen

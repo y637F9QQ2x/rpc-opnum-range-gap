@@ -57,7 +57,7 @@ def test_settings_registration_failure_is_logged(monkeypatch):
 
 
 def test_analyze_from_text_reports(ui):
-    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    bn.queue_response("get_form_input", json.dumps(CVE_INTERFACE))
     bv = bn.BinaryView(b"\x00" * 16, filename="srvsvc.dll")
     report = plugin.analyze_from_text(bv)
     assert report is not None and report.uncovered_count == 65 and 74 in report.uncovered.to_list()
@@ -180,7 +180,7 @@ def _many_skipped(count):
 
 def test_skipped_guard_warnings_are_logged_once_and_capped(ui):
     count = plugin.MAX_LOGGED_WARNINGS + 500
-    bn.queue_response("get_text_line_input", json.dumps(_many_skipped(count)))
+    bn.queue_response("get_form_input", json.dumps(_many_skipped(count)))
     report = plugin.analyze_from_text(bn.BinaryView(b""))
     assert report is not None and len(report.warnings) == count
     warns = [t for lvl, t, _g in bn.LOG if lvl == "warn"]
@@ -247,7 +247,7 @@ def test_commands_run_in_a_cancellable_background_task(tmp_path, recorder, comma
 
 
 def test_ui_work_is_sent_to_the_main_thread(ui):
-    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    bn.queue_response("get_form_input", json.dumps(CVE_INTERFACE))
     assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
     assert bn.MAIN_THREAD_CALLS and bn.REPORTS
 
@@ -268,7 +268,7 @@ def test_cancel_stops_between_phases(monkeypatch, ui, cancel_at):
         original(self, text)
 
     monkeypatch.setattr(plugin._Task, "step", cancelling_step)
-    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    bn.queue_response("get_form_input", json.dumps(CVE_INTERFACE))
     assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
     assert not bn.REPORTS
     assert any("cancelled" in t for lvl, t, _g in bn.LOG if lvl == "warn")
@@ -293,7 +293,7 @@ def test_cancelled_export_writes_nothing(tmp_path, monkeypatch):
 
 def test_background_failure_is_logged_and_shown(monkeypatch, ui):
     monkeypatch.setattr(plugin.adapter, "analyze_interface_text", lambda text, default_combine=None: 1 / 0)
-    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    bn.queue_response("get_form_input", json.dumps(CVE_INTERFACE))
     assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
     assert any("background task failed" in t for lvl, t, _g in bn.LOG if lvl == "error")
     assert any("the command failed" in text for _title, text, _b, _i in bn.MESSAGES)
@@ -319,3 +319,144 @@ def test_export_unreadable_file_is_reported(tmp_path):
     bn.queue_response("get_open_filename_input", str(tmp_path / "missing.json"))
     assert plugin.analyze_file_and_export(bn.BinaryView(b"")) is None
     assert any("could not read" in t for lvl, t, _g in bn.LOG if lvl == "error")
+
+
+# --------------------------------------------------------------------------- pasted descriptions
+
+
+def test_ui_paste_uses_a_multiline_form_field(ui):
+    pretty = json.dumps(CVE_INTERFACE, indent=2)
+    assert "\n" in pretty
+    bn.queue_response("get_form_input", pretty)
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report is not None and report.uncovered_count == 65
+    asked = [name for name, _args in bn.PROMPTS]
+    assert "get_form_input" in asked and "get_text_line_input" not in asked
+    (_name, (shown, title)), = [p for p in bn.PROMPTS if p[0] == "get_form_input"]
+    assert shown == ["Interface description (JSON)"] and title == plugin.TITLE
+
+
+@pytest.mark.parametrize("answer", [None, False])
+def test_ui_paste_cancelled(ui, answer):
+    bn.queue_response("get_form_input", answer)
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
+    assert not bn.REPORTS and not bn.MESSAGES
+
+
+def test_ui_paste_empty_is_an_error(ui):
+    bn.queue_response("get_form_input", "  \n ")
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
+    assert any("no interface description" in text for _title, text, _b, _i in bn.MESSAGES)
+
+
+def test_headless_paste_uses_a_text_line():
+    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
+    asked = [name for name, _args in bn.PROMPTS]
+    assert "get_text_line_input" in asked and "get_form_input" not in asked
+
+
+def test_fake_text_line_answers_bytes_like_the_real_api():
+    bn.queue_response("get_text_line_input", "abc")
+    assert bn.get_text_line_input("p", "t") == b"abc"
+    assert bn.get_text_line_input("p", "t") is None
+
+
+@pytest.mark.parametrize("value", [json.dumps(CVE_INTERFACE), json.dumps(CVE_INTERFACE).encode("utf-8")])
+def test_text_line_answer_as_bytes_or_str(monkeypatch, value):
+    monkeypatch.setattr(bn, "get_text_line_input", lambda prompt, title: value)
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report is not None and report.uncovered_count == 65
+
+
+@pytest.mark.parametrize("ui_on", [False, True])
+def test_non_utf8_bytes_are_decoded_with_replacement(monkeypatch, ui_on):
+    bn.STATE["ui"] = ui_on
+    monkeypatch.setattr(bn, "get_text_line_input", lambda prompt, title: b"{\xff")
+    if ui_on:
+        bn.queue_response("get_form_input", "{\ufffd")
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is None
+    assert any("not valid JSON" in t for _l, t, _g in bn.LOG)
+
+
+# --------------------------------------------------------------------------- report work
+
+
+def test_report_commands_do_not_build_the_result_dictionary(monkeypatch, tmp_path, ui):
+    def refuse(report):
+        raise AssertionError("to_dict was built for a report-only command")
+
+    monkeypatch.setattr(plugin.adapter, "to_dict", refuse)
+    bn.queue_response("get_form_input", json.dumps(CVE_INTERFACE))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
+    bn.queue_response("get_open_filename_input", _write(tmp_path, "iface.json", CVE_INTERFACE))
+    assert plugin.analyze_from_file(bn.BinaryView(b"")) is not None
+    assert len(bn.REPORTS) == 2
+
+
+def test_export_does_not_render_the_text_reports(monkeypatch, tmp_path):
+    def refuse(*args):
+        raise AssertionError("a text report was rendered for an export")
+
+    monkeypatch.setattr(plugin.adapter, "markdown_report", refuse)
+    monkeypatch.setattr(plugin.adapter, "plaintext_report", refuse)
+    out = tmp_path / "result.json"
+    bn.queue_response("get_open_filename_input", _write(tmp_path, "iface.json", CVE_INTERFACE))
+    bn.queue_response("get_save_filename_input", str(out))
+    assert plugin.analyze_file_and_export(bn.BinaryView(b"")) == str(out)
+    assert json.loads(out.read_text(encoding="utf-8"))["uncovered_count"] == 65
+
+
+# --------------------------------------------------------------------------- dead guards and the baseline
+
+
+def test_dead_guards_are_logged_in_one_warn_line():
+    interface = {"opnum_count": 75, "callback_guards": [{"relation": "range", "lo": 80, "hi": 90}]}
+    bn.queue_response("get_text_line_input", json.dumps(interface))
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report is not None and len(report.dead_warnings) == 1
+    warns = [t for lvl, t, _g in bn.LOG if lvl == "warn"]
+    assert len(warns) == 1 and "gate no opnum" in warns[0] and "gates no opnum" in warns[0]
+
+
+def test_many_dead_guards_are_capped_in_the_log(tmp_path, ui):
+    count = plugin.MAX_LOGGED_WARNINGS + 7
+    interface = {"opnum_count": 8, "callback_guards": [{"relation": "==", "lo": 100 + i} for i in range(count)]}
+    bn.queue_response("get_form_input", json.dumps(interface))
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report is not None and len(report.dead_warnings) == count
+    (warn,) = [t for lvl, t, _g in bn.LOG if lvl == "warn"]
+    assert f"{count} opnum guard note(s)" in warn and "and 7 more" in warn
+    assert warn.count("gates no opnum") == plugin.MAX_LOGGED_WARNINGS
+    _view, _title, markdown, _plain = bn.REPORTS[-1]
+    assert markdown.count("gates no opnum") == count
+
+
+def test_skipped_and_dead_guards_are_logged_separately():
+    interface = {"opnum_count": 8, "callback_guards": [{"operand": "SID", "relation": "==", "lo": 1},
+                                                       {"relation": "<", "hi": 0}]}
+    bn.queue_response("get_text_line_input", json.dumps(interface))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
+    warns = [t for lvl, t, _g in bn.LOG if lvl == "warn"]
+    assert len(warns) == 2
+    assert "1 guard(s) do not constrain" in warns[0] and "1 opnum guard note(s)" in warns[1]
+
+
+def test_baseline_is_in_the_summary_and_the_export(tmp_path):
+    interface = dict(CVE_INTERFACE, baseline_opnum_count=74)
+    bn.queue_response("get_text_line_input", json.dumps(interface))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
+    assert any("1 of the 1 opnums added since the baseline (74) escape it" in t
+               for lvl, t, _g in bn.LOG if lvl == "info")
+    out = tmp_path / "result.json"
+    bn.queue_response("get_open_filename_input", _write(tmp_path, "iface.json", interface))
+    bn.queue_response("get_save_filename_input", str(out))
+    assert plugin.analyze_file_and_export(bn.BinaryView(b"")) == str(out)
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["added_uncovered_opnums"] == [74]
+
+
+def test_summary_without_a_baseline_does_not_mention_it():
+    bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
+    assert not any("baseline" in t for _l, t, _g in bn.LOG)

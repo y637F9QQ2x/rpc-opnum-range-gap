@@ -4,9 +4,9 @@ This module and ``plugin.py`` are the only ones that import ``binaryninja``.  Th
 computes the range gap from an interface description; the adapter only moves that description
 between Binary Ninja and the core: it reads the JSON text the user supplies (a file or a typed
 string), parses it, runs the core and shows the report.  It never derives the analysis from
-raw bytes - the ProcNum guard facts and the dispatch-table opnum count come from the research
-workflow's own deep verbs (``bn_guards`` / ``bn_possible_values`` and the interface recovery)
-and are handed in as structured data.
+raw bytes: the ProcNum guard facts and the dispatch-table opnum count come from whatever the
+user used to read the security callback and the interface (a decompiler view, a callback
+condition extractor, an interface inventory) and are handed in as structured data.
 
 File reading is bounded (:data:`MAX_INTERFACE_BYTES`); malformed JSON and malformed interface
 descriptions surface as :class:`AdapterError` with a clear message.
@@ -30,7 +30,9 @@ __all__ = [
     "analyze_interface_text",
     "log",
     "read_interface_file",
+    "render_report",
     "report_for",
+    "result_for",
     "show_report",
     "ui_enabled",
 ]
@@ -101,6 +103,20 @@ def analyze_interface_text(text: str, default_combine: Optional[str] = None) -> 
 def report_for(report: GapReport, title: str) -> Tuple[str, str, dict]:
     """``(markdown, plaintext, result dict)`` for ``report``."""
     return markdown_report(report, title), plaintext_report(report, title), to_dict(report)
+
+
+def render_report(report: GapReport, title: str) -> Tuple[str, str]:
+    """``(markdown, plaintext)`` for ``report``, without building the result dictionary.
+
+    The result dictionary holds one verdict per opnum (up to 65536 entries) and the explicit
+    opnum lists; a report that only shows text does not need it.
+    """
+    return markdown_report(report, title), plaintext_report(report, title)
+
+
+def result_for(report: GapReport) -> dict:
+    """The result dictionary for ``report`` (for an export), without rendering the text reports."""
+    return to_dict(report)
 
 
 def show_report(bv: Any, title: str, markdown: str, plaintext: str) -> None:

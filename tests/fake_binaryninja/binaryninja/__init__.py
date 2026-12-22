@@ -368,8 +368,34 @@ def get_directory_name_input(prompt: str, default_name: str = "") -> Optional[st
     return _answer("get_directory_name_input", (prompt, default_name))
 
 
-def get_text_line_input(prompt: str, title: str) -> Optional[str]:
-    return _answer("get_text_line_input", (prompt, title))
+def get_text_line_input(prompt: str, title: str) -> Optional[bytes]:
+    """Like the real API, the answer is ``bytes`` (``ctypes.c_char_p.value``); a queued str is encoded."""
+    answer = _answer("get_text_line_input", (prompt, title))
+    return answer.encode("utf-8") if isinstance(answer, str) else answer
+
+
+class MultilineTextField:
+    """A multi-line text form field; ``result`` is a ``str`` after a submitted form, as in the real API."""
+
+    def __init__(self, prompt: str, default: Optional[str] = None) -> None:
+        self.prompt = prompt
+        self.default = default
+        self.result: Optional[str] = None
+
+
+def get_form_input(fields: List[Any], title: str) -> bool:
+    """Answer with the text for every text field, or a falsy value (``None``, ``False``) to cancel.
+
+    The queued answer is the string the user typed; the real API stores ``stringResult`` as str.
+    """
+    shown = [getattr(entry, "prompt", entry) for entry in fields]
+    answer = _answer("get_form_input", (shown, title))
+    if answer is None or answer is False:
+        return False
+    for entry in fields:
+        if isinstance(entry, MultilineTextField):
+            entry.result = answer
+    return True
 
 
 def get_choice_input(prompt: str, title: str, choices: List[str]) -> Optional[int]:

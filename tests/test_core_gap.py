@@ -83,3 +83,59 @@ def test_callback_guards_must_be_a_list():
 def test_combine_must_be_a_string():
     with pytest.raises(ParseError, match="combine must be a string"):
         analyze_interface({"opnum_count": 4, "combine": 5})
+
+
+def test_dead_guards_are_carried_into_the_report():
+    report = analyze_interface({"opnum_count": 75, "callback_guards": [{"relation": "range", "lo": 80, "hi": 90}]})
+    assert report.uncovered_count == 75 and report.enforced.is_empty()
+    assert report.warnings == ()  # the skipped-guard warnings stay as they were
+    assert len(report.dead_guards) == 1 and len(report.dead_warnings) == 1
+    assert report.all_warnings == report.dead_warnings
+
+
+def test_all_warnings_lists_skipped_then_dead():
+    report = analyze_interface({"opnum_count": 10, "callback_guards": [
+        {"operand": "SID", "relation": "==", "lo": 1}, {"relation": "<=", "hi": -1}]})
+    assert report.all_warnings == report.warnings + report.dead_warnings
+    assert "does not constrain" in report.all_warnings[0] and "gates no opnum" in report.all_warnings[1]
+
+
+def test_baseline_absent_by_default():
+    report = analyze_interface({"opnum_count": 75})
+    assert report.baseline_opnum_count is None and report.added.is_empty() and report.added_uncovered.is_empty()
+
+
+def test_baseline_marks_the_appended_opnums():
+    # The CVE-2022-30216 shape seen as a patch delta: the earlier build had 74 procedures.
+    report = analyze_interface({"opnum_count": 75, "baseline_opnum_count": 74,
+                                "callback_guards": [{"relation": "range", "lo": 64, "hi": 73}]})
+    assert report.baseline_opnum_count == 74
+    assert report.added.pairs() == ((74, 74),)
+    assert report.added_uncovered.pairs() == ((74, 74),)
+
+
+def test_baseline_with_every_added_opnum_covered():
+    report = analyze_interface({"opnum_count": 80, "baseline_opnum_count": 74,
+                                "callback_guards": [{"relation": ">=", "lo": 64}]})
+    assert report.added.pairs() == ((74, 79),) and report.added_uncovered.is_empty()
+
+
+@pytest.mark.parametrize("baseline", [75, 100])
+def test_baseline_not_smaller_than_the_table_adds_nothing(baseline):
+    report = analyze_interface({"opnum_count": 75, "baseline_opnum_count": baseline})
+    assert report.added.is_empty() and report.added_uncovered.is_empty()
+
+
+def test_null_baseline_is_treated_as_absent():
+    assert analyze_interface({"opnum_count": 4, "baseline_opnum_count": None}).baseline_opnum_count is None
+
+
+def test_baseline_must_be_a_positive_bounded_integer():
+    for bad in ("x", True, 1.5, [], "0x4a"):
+        with pytest.raises(ParseError, match="baseline_opnum_count must be an integer"):
+            analyze_interface({"opnum_count": 4, "baseline_opnum_count": bad})
+    for bad in (0, -3):
+        with pytest.raises(ParseError, match="baseline_opnum_count must be positive"):
+            analyze_interface({"opnum_count": 4, "baseline_opnum_count": bad})
+    with pytest.raises(ParseError, match="exceeds the maximum"):
+        analyze_interface({"opnum_count": 4, "baseline_opnum_count": MAX_OPNUMS + 1})

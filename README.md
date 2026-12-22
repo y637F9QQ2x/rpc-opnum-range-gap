@@ -33,11 +33,12 @@ telemetry.
 
 The analysis is pure interval arithmetic over supplied facts. The ProcNum guards and
 the dispatch-table opnum count are **supplied as structured data**; the plugin never
-derives them from raw bytes. In the autonomous research workflow, the guard facts come
-from the deep verbs run on the security callback (the predicate and value-set analysis
-of the ProcNum operand) and the opnum count from the interface recovery. The core then
-computes the enforced set and its complement. The orchestrator wraps the same pure core
-as the `rpc_opnum_range_gap(interface)` tool.
+derives them from raw bytes. The guard facts come from reading the security callback:
+by hand from its decompiled code (Binary Ninja's HLIL view), or from a tool that
+extracts the callback's ProcNum conditions, such as Akamai's SecurityCallbackAnalyzer
+(see Prior art). The opnum count is the size of the interface's dispatch table. The core
+then computes the enforced set and its complement; the same pure core is callable from
+Python as `rpc_opnum_range_gap(interface)`.
 
 ## Installation
 
@@ -50,16 +51,19 @@ Python 3.10 or newer. There are no third-party dependencies.
 
 All commands are under *Plugins > RPC Opnum Range-Gap Finder* and in the command
 palette. Each takes an interface description as JSON: an object with an integer
-`opnum_count` and a list `callback_guards`, with an optional `combine` field.
+`opnum_count` and a list `callback_guards`, with optional `combine` and
+`baseline_opnum_count` fields.
 
 | Command | What it does |
 | --- | --- |
 | `Plugins > RPC Opnum Range-Gap Finder > Analyze Interface from File...` | Loads a JSON interface description and reports the opnums that escape the callback's range restriction. |
-| `Plugins > RPC Opnum Range-Gap Finder > Analyze Interface from Text...` | Reads a JSON interface description typed or pasted in and reports the same. |
+| `Plugins > RPC Opnum Range-Gap Finder > Analyze Interface from Text...` | Reads a JSON interface description pasted into a multi-line text field (a single text line when Binary Ninja runs without its UI) and reports the same. |
 | `Plugins > RPC Opnum Range-Gap Finder > Analyze File and Export Result...` | Analyzes a JSON interface description and writes the full result (the contract keys, the counts and the interval summaries) to a JSON file. |
 
 The report lists the uncovered opnums (the finding), the enforced opnum ranges, the
-counts and any guards that were skipped because they do not constrain the opnum.
+counts, any guards that were skipped because they do not constrain the opnum, and any
+guards that gate no opnum of the dispatch table (see below). With a baseline it also
+lists the opnums added since the baseline that no guard covers.
 
 ### Guards
 
@@ -72,14 +76,81 @@ closed opnum intervals the callback gates:
 | --- | --- | --- |
 | `==` | `[value, value]` | `lo` (or `hi`) |
 | `<=` | `[0, bound]` | `hi` (or `lo`) |
+| `<` | `[0, bound-1]` | `hi` (or `lo`) |
 | `>=` | `[bound, N-1]` | `lo` (or `hi`) |
+| `>` | `[bound+1, N-1]` | `lo` (or `hi`) |
 | `range` | `[lo, hi]` | `lo` and `hi` |
+
+A bound is a JSON integer, or a string of `0x` (or `0X`) followed by one to eight
+hexadecimal digits, as disassembly prints it: `{"relation": "range", "lo": "0x40", "hi":
+"0x49"}` is the same guard as `"lo": 64, "hi": 73`. Any other string (a decimal string,
+a negative or spaced hex string, more than eight digits) is rejected as malformed.
+
+#### Which operand names count as the opnum
+
+The `operand` name is split into lowercase words at every character that is not a letter
+or digit, at a lowercase-to-uppercase change (camelCase) and between letters and digits.
+It names the opnum when:
+
+- any word is `opnum` or `procnum` (so `opnum`, `PROCNUM`, `ProcNum2` match), or
+- a word `proc`, `procedure`, `op`, `opcode` or `operation` is directly followed by a word
+  `num`, `number`, `no`, `idx` or `index` (so `ProcNum`, `OpNum`, `proc_num`,
+  `ProcedureNumber`, `OpcodeIndex`, `operation no` match).
+
+Both `RPC_MESSAGE.ProcNum` and `RPC_CALL_ATTRIBUTES.OpNum` match. Names that only embed
+the letters, such as `StopNumber` or `ProcName`, do not. A missing `operand` is the opnum;
+an `operand` that is not a string is not.
+
+#### Translating callback code into guards
+
+- A strict comparison is given as is: `if (ProcNum < 0x40)` is `{"relation": "<", "hi":
+  "0x40"}` (opnums 0 to 63), and `ProcNum > 0x3f && ProcNum < 0x4a` is the two guards
+  `{"relation": ">", "lo": "0x3f"}` and `{"relation": "<", "hi": "0x4a"}` with
+  `"combine": "intersection"` (opnums 64 to 73).
+- Compilers write a two-sided window as one unsigned comparison on a biased value:
+  `(uint32_t)(ProcNum - 0x40) <= 9` holds exactly for opnums 64 to 73, so it is
+  `{"relation": "range", "lo": "0x40", "hi": "0x49"}` (the bias is `lo`, the bias plus
+  the compared constant is `hi`).
+- A `switch` on the opnum (or a jump table) is one `==` guard per case, or one `range`
+  guard per run of consecutive cases, combined by `union`.
+- The guards describe the opnums the callback's check applies to. The plugin cannot tell
+  whether a check allows or denies them: it reports the opnums the given guards leave
+  out. When a callback denies everything outside an allow-list, the denial applies to
+  the opnums outside the list, so give guards for those opnums.
 
 Several guards are folded together by `union` (the default): each guard gates its own
 opnums and the enforced set is their union, which matches a callback that gates opnums
 with a chain of equalities or several ranges. `intersection` treats the guards as one
 conjunction, which matches a single `lo <= ProcNum <= hi` window expressed as two
 bounds. Set the `combine` field in the description, or the default in the settings.
+
+#### Guards that gate no opnum
+
+A guard whose interval holds no opnum of the dispatch table (a negative bound, an `==`
+value or `>=` bound at or beyond `opnum_count`, a range wholly past the table) gates
+nothing; with `intersection`, guards whose intersection is empty gate nothing either.
+This usually means a mis-transcribed bound or a stale `opnum_count`, and every opnum
+would then be reported uncovered. Each such guard (and an empty intersection) is
+reported with a warning in the log, the report and the exported result; the analysis
+itself is unchanged.
+
+#### Baseline (opnums added since an earlier build)
+
+The optional `baseline_opnum_count` is the dispatch-table size of an earlier build of the
+same interface. The opnums from `baseline_opnum_count` to `opnum_count - 1` were added
+since that build, and the report singles out the added opnums that no guard covers: the
+appended-procedure shape of CVE-2022-30216, without any assumption about which side of a
+range matters. A baseline at or above `opnum_count` adds nothing.
+
+```json
+{
+  "opnum_count": 75,
+  "baseline_opnum_count": 74,
+  "callback_guards": [{"operand": "ProcNum", "relation": "range", "lo": "0x40", "hi": "0x49"}]
+}
+```
+
+Here opnum 74 is reported as added since the baseline and uncovered.
 
 ### Result
 
@@ -91,7 +162,14 @@ plus derived detail:
 - `enforced_intervals`, `uncovered_intervals`: the same sets as `[lo, hi]` ranges.
 - `enforced_count`, `uncovered_count`, `opnum_count`, `guard_count`, `combine`.
 - `fully_covered`: whether every opnum is gated.
-- `skipped_guards`, `warnings`: guards that did not constrain the opnum.
+- `skipped_guards`: guards on another operand, skipped.
+- `dead_guards`: opnum guards that gate no opnum of the dispatch table.
+- `warnings`: one line per skipped guard, then one per dead guard (and one for an empty
+  intersection).
+- With a `baseline_opnum_count` only: `baseline_opnum_count`, `added_intervals`,
+  `added_count`, `added_uncovered_opnums`, `added_uncovered_intervals` and
+  `added_uncovered_count` (the opnums added since the baseline, and those of them that no
+  guard covers).
 
 ## Settings
 
@@ -111,7 +189,8 @@ Binary Ninja dependency:
   intervals, with `union`, `intersection`, `complement(lo, hi)`, `cardinality` and
   bounded `to_list`.
 - `core.guards.enforced_set(opnum_count, guards, combine)`: folds the ProcNum guards
-  into the enforced opnum set and reports skipped guards.
+  into the enforced opnum set and reports skipped guards; `core.guards.fold_guards` returns
+  the same plus the guards that gate no opnum.
 - `core.gap.analyze_interface(interface)`: returns a `GapReport` (the enforced and
   uncovered sets and the counts).
 - `core.report.rpc_opnum_range_gap(interface)`: the result dictionary; `markdown_report`
@@ -125,16 +204,18 @@ result = rpc_opnum_range_gap({"opnum_count": 75,
 result["uncovered_opnums"][-1]   # 74
 ```
 
-Malformed input (a non-integer opnum count, an unknown relation, a reversed range, an
-opnum count beyond the dispatch limit) raises `core.ParseError` (a `ValueError`) and
+Malformed input (a non-integer opnum count or baseline, an unknown relation, a malformed
+hex bound, a reversed range, an opnum count beyond the dispatch limit) raises `core.ParseError` (a `ValueError`) and
 nothing else.
 
 ## Limitations
 
 - The plugin computes the range gap from supplied facts; it does not disassemble the
   security callback to extract the ProcNum guards itself. The guards and the opnum count
-  come from deeper analysis (the research workflow's deep verbs, or any tool that
+  come from reading the callback and the interface (by hand or with any tool that
   produces them) and are handed in as structured data.
+- The relations are `==`, `<`, `<=`, `>`, `>=` and `range`. A `!=` comparison is not a
+  relation here; express the opnums it gates as two ranges.
 - Only guards on the ProcNum/opnum operand constrain the result. A guard on another
   operand (an authentication level, a protocol sequence, a client SID) is reported and
   skipped; those conditions gate the call for other reasons and are out of scope here.
@@ -191,7 +272,7 @@ relies on; without an installation it is skipped.
 | Environment variable | Effect |
 | --- | --- |
 | `BN_PYTHON_API` | Directory that contains `binaryninja/` for `tests/test_api_conformance.py`. Without it, the test looks in the default install locations and skips when none exists, as on CI. |
-| `RPC_OPNUM_RANGE_GAP_PERF` | Run the opt-in wall-clock budget assertions. Off by default (shared CI runners are several times slower than a workstation); the tests still run their work and functional checks. |
+| `RPC_OPNUM_RANGE_GAP_PERF` | Run the opt-in wall-clock budget assertions of `tests/test_perf.py` (65536 opnums, 65536 guards). Off by default (shared CI runners are several times slower than a workstation); the tests still run their work and functional checks. |
 
 ```
 python -m pip install pytest "coverage[toml]"
