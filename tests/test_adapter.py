@@ -140,3 +140,19 @@ def test_file_name_when_view_raises():
             raise RuntimeError("no")
 
     assert adapter.file_name(Bad()) == "view"
+
+
+@pytest.mark.parametrize("relation", [[], {}])
+def test_unhashable_relation_is_an_adapter_error(relation):
+    text = json.dumps({"opnum_count": 4, "callback_guards": [{"operand": "ProcNum", "relation": relation, "lo": 1}]})
+    with pytest.raises(adapter.AdapterError, match="is invalid"):
+        adapter.analyze_interface_text(text)
+
+
+@pytest.mark.parametrize("opener, closer", [("[", "]"), ('{"a":', "}")])
+def test_deeply_nested_json_is_an_adapter_error(opener, closer):
+    depth = 200_000  # well under MAX_INTERFACE_BYTES, far beyond the recursion limit
+    text = opener * depth + "0" + closer * depth
+    assert len(text.encode("utf-8")) <= adapter.MAX_INTERFACE_BYTES
+    with pytest.raises(adapter.AdapterError, match="nested too deeply"):
+        adapter.analyze_interface_text(text)

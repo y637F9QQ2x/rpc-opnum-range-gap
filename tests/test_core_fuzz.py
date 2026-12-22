@@ -11,9 +11,9 @@ from rpc_opnum_range_gap.core.intervals import MAX_INTERVALS, IntervalSet
 from rpc_opnum_range_gap.core.report import rpc_opnum_range_gap
 
 ITERATIONS = 2500
-RELATIONS = ["<=", ">=", "==", "range", "!=", "<", None, 5]
+RELATIONS = ["<=", ">=", "==", "range", "!=", "<", None, 5, [], {}, ["=="]]
 OPERANDS = ["ProcNum", "opnum", "OpNum", "AuthLevel", "SID", None, 7, ""]
-COMBINERS = ["union", "intersection", "both", None, 3]
+COMBINERS = ["union", "intersection", "both", None, 3, [], {}, ["union"]]
 
 
 def _random_value(rng):

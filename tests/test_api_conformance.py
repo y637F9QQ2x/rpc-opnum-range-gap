@@ -42,9 +42,11 @@ MODULE_FUNCTIONS = {
     "interaction.py": ["get_open_filename_input", "get_save_filename_input", "get_text_line_input",
                        "show_message_box", "show_markdown_report"],
     "__init__.py": ["core_ui_enabled"],
+    "mainthread.py": ["execute_on_main_thread"],
 }
 CLASS_METHODS = {
     ("plugin.py", "PluginCommand"): ["register"],
+    ("plugin.py", "BackgroundTaskThread"): ["__init__", "run", "start", "join"],
     ("settings.py", "Settings"): ["register_group", "register_setting", "contains", "get_bool", "get_string"],
     ("binaryview.py", "BinaryView"): ["show_markdown_report"],
 }

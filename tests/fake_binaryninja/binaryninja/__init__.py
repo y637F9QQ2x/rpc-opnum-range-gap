@@ -130,6 +130,7 @@ def reset() -> None:
     REPORTS.clear()
     PROMPTS.clear()
     RESPONSES.clear()
+    MAIN_THREAD_CALLS.clear()
     STATE["ui"] = False
     PluginCommand.reset()
     Settings.reset()
@@ -336,6 +337,16 @@ class BackgroundTaskThread(BackgroundTask):
 
     def join(self, timeout: Optional[float] = None) -> None:
         return None
+
+
+MAIN_THREAD_CALLS: List[Callable[..., Any]] = []
+
+
+def execute_on_main_thread(func: Callable[[], Any]) -> None:
+    """Records ``func`` and runs it at once (the tests have no separate UI thread)."""
+    MAIN_THREAD_CALLS.append(func)
+    func()
+    return None
 
 
 # --------------------------------------------------------------------------- interaction

@@ -140,3 +140,15 @@ def test_range_lo_greater_than_hi():
 def test_too_many_guards():
     with pytest.raises(ParseError, match="too many guards"):
         enforced_set(10, [{"relation": "=="}] * (MAX_GUARDS + 1))
+
+
+@pytest.mark.parametrize("relation", [[], {}, ["=="], {"==": 1}])
+def test_unhashable_relation_is_a_parse_error(relation):
+    with pytest.raises(ParseError, match="unknown relation"):
+        enforced_set(10, [{"operand": "ProcNum", "relation": relation, "lo": 1}])
+
+
+@pytest.mark.parametrize("combine", [[], {}, ["union"], {"union": 1}, None, 3])
+def test_unhashable_or_non_string_combine_is_a_parse_error(combine):
+    with pytest.raises(ParseError, match="combine must be one of"):
+        enforced_set(10, [{"relation": "==", "lo": 1}], combine)

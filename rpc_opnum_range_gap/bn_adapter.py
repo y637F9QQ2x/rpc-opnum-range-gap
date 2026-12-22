@@ -88,6 +88,8 @@ def analyze_interface_text(text: str, default_combine: Optional[str] = None) -> 
         interface = json.loads(text)
     except (ValueError, TypeError) as exc:
         raise AdapterError(f"the interface description is not valid JSON: {exc}") from None
+    except RecursionError:
+        raise AdapterError("the interface description is nested too deeply to parse") from None
     if default_combine is not None and isinstance(interface, dict) and "combine" not in interface:
         interface = {**interface, "combine": default_combine}
     try:

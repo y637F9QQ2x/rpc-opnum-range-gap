@@ -99,28 +99,106 @@ def _message(text: str, *, error: bool = False) -> None:
             pass
 
 
-def _present(bv: Any, report: adapter.GapReport, title: str) -> None:
-    markdown, plaintext, result = adapter.report_for(report, title)
+#: Most skipped-guard warnings quoted in the log; the report and the export list every one.
+MAX_LOGGED_WARNINGS = 10
+
+
+def _on_main(func: Callable[[], Any]) -> None:
+    """Run ``func`` on the UI thread when there is a UI, or right here when there is none."""
+    if _ui():
+        bn.execute_on_main_thread(func)
+    else:
+        func()
+
+
+def _log_warnings(warnings: Tuple[str, ...]) -> None:
+    """One warn line for the skipped guards: the count and the first few, never one call per guard."""
+    if not warnings:
+        return
+    shown = warnings[:MAX_LOGGED_WARNINGS]
+    more = len(warnings) - len(shown)
+    lines = [f"{len(warnings)} guard(s) do not constrain the opnum and were skipped:"]
+    lines.extend(f"  - {warning}" for warning in shown)
+    if more:
+        lines.append(f"  ... and {more} more; the full list is in the report and the exported result")
+    adapter.log("warn", "\n".join(lines))
+
+
+def _present(bv: Any, report: adapter.GapReport, title: str, markdown: str, plaintext: str) -> None:
+    """Log the summary and show (or log) the report; called on the UI thread when there is a UI."""
     summary = (f"{title}: {report.uncovered_count} of {report.opnum_count} opnums escape the range "
                f"restriction (guards folded: {report.guard_count}, {report.combine})")
     adapter.log("info", summary)
-    for warning in report.warnings:
-        adapter.log("warn", warning)
+    _log_warnings(report.warnings)
     if _setting_bool("showReport"):
         adapter.show_report(bv, title, markdown, plaintext)
     else:
         adapter.log("info", plaintext)
-    _ = result  # the dictionary form is used by the export command and the orchestrator
 
 
-def _analyze_text(bv: Any, text: str, source: str) -> Optional[adapter.GapReport]:
-    try:
-        report = adapter.analyze_interface_text(text, default_combine=_setting_string("combine"))
-    except adapter.AdapterError as exc:
-        _message(f"{TITLE}: {exc}", error=True)
-        return None
-    _present(bv, report, f"{TITLE}: {source}")
+class _Cancelled(Exception):
+    """The user cancelled the background task."""
+
+
+class _Task(bn.BackgroundTaskThread):
+    """A cancellable background task: read, parse and analyze an interface description, then report.
+
+    The dialogs run on the calling thread before the task starts; the work runs here, with progress
+    text and a cancellation check between its phases, and the outcome is shown on the UI thread.
+    ``result`` holds the command's return value once the task has finished (the fake API in the
+    tests runs ``start`` synchronously, so a test can read it straight after ``start``).
+    """
+
+    def __init__(self, label: str, work: Callable[["_Task"], Any]) -> None:
+        super().__init__(f"{TITLE}: {label}", True)
+        self._work = work
+        self.result: Any = None
+
+    def step(self, text: str) -> None:
+        """Stop if the user cancelled, else show ``text`` as the progress of the next phase."""
+        if self.cancelled:
+            raise _Cancelled()
+        self.progress = f"{TITLE}: {text}"
+
+    def run(self) -> None:
+        try:
+            self._work(self)
+        except _Cancelled:
+            adapter.log("warn", f"{TITLE}: the analysis was cancelled")
+        except adapter.AdapterError as exc:
+            _on_main(functools.partial(_message, f"{TITLE}: {exc}", error=True))
+        except Exception:
+            adapter.log("error", f"{TITLE}: the background task failed:\n{traceback.format_exc()}")
+            if _ui():
+                _on_main(functools.partial(_message, f"{TITLE}: the command failed; the details are in the log.",
+                                           error=True))
+
+
+def _analyze(task: _Task, text: str, combine: str) -> adapter.GapReport:
+    task.step("parsing and analyzing the interface description")
+    report = adapter.analyze_interface_text(text, default_combine=combine)
+    task.step("building the report")
     return report
+
+
+def _report_work(bv: Any, load: Callable[[], str], source: str, combine: str) -> Callable[[_Task], None]:
+    def work(task: _Task) -> None:
+        task.step("reading the interface description")
+        text = load()
+        report = _analyze(task, text, combine)
+        title = f"{TITLE}: {source}"
+        markdown, plaintext, _result = adapter.report_for(report, title)
+        task.step("showing the report")
+        _on_main(functools.partial(_present, bv, report, title, markdown, plaintext))
+        task.result = report
+
+    return work
+
+
+def _start(label: str, work: Callable[[_Task], Any]) -> Any:
+    task = _Task(label, work)
+    task.start()
+    return task.result
 
 
 def analyze_from_file(bv: Any) -> Optional[adapter.GapReport]:
@@ -129,13 +207,9 @@ def analyze_from_file(bv: Any) -> Optional[adapter.GapReport]:
     if not path:
         return None
     path = str(path)
-    try:
-        text = adapter.read_interface_file(path)
-    except adapter.AdapterError as exc:
-        _message(f"{TITLE}: {exc}", error=True)
-        return None
     leaf = path.replace("\\", "/").rsplit("/", 1)[-1]
-    return _analyze_text(bv, text, leaf)
+    work = _report_work(bv, functools.partial(adapter.read_interface_file, path), leaf, _setting_string("combine"))
+    return _start("analyzing", work)
 
 
 def analyze_from_text(bv: Any) -> Optional[adapter.GapReport]:
@@ -148,7 +222,25 @@ def analyze_from_text(bv: Any) -> Optional[adapter.GapReport]:
     if not str(text).strip():
         _message(f"{TITLE}: no interface description was given.", error=True)
         return None
-    return _analyze_text(bv, str(text), "pasted description")
+    pasted = str(text)
+    work = _report_work(bv, lambda: pasted, "pasted description", _setting_string("combine"))
+    return _start("analyzing", work)
+
+
+def _write_export(task: _Task, bv: Any, report: adapter.GapReport, payload: str) -> None:
+    """Ask where to write the result and write it (on the UI thread when there is a UI)."""
+    out = bn.get_save_filename_input("Write the range-gap result to", "*.json", adapter.saved_filename(bv) or "result.json")
+    if not out:
+        return
+    out = str(out)
+    try:
+        with open(out, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+    except OSError as exc:
+        _message(f"{TITLE}: could not write {out}: {exc}", error=True)
+        return
+    _message(f"{TITLE}: wrote the range-gap result ({report.uncovered_count} uncovered opnums) to {out}.")
+    task.result = out
 
 
 def analyze_file_and_export(bv: Any) -> Optional[str]:
@@ -156,25 +248,19 @@ def analyze_file_and_export(bv: Any) -> Optional[str]:
     path = bn.get_open_filename_input("Interface description (JSON)", "*.json")
     if not path:
         return None
-    try:
-        text = adapter.read_interface_file(str(path))
-        report = adapter.analyze_interface_text(text, default_combine=_setting_string("combine"))
-    except adapter.AdapterError as exc:
-        _message(f"{TITLE}: {exc}", error=True)
-        return None
-    _, _, result = adapter.report_for(report, TITLE)
-    out = bn.get_save_filename_input("Write the range-gap result to", "*.json", adapter.saved_filename(bv) or "result.json")
-    if not out:
-        return None
-    out = str(out)
-    try:
-        with open(out, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(result, indent=2) + "\n")
-    except OSError as exc:
-        _message(f"{TITLE}: could not write {out}: {exc}", error=True)
-        return None
-    _message(f"{TITLE}: wrote the range-gap result ({report.uncovered_count} uncovered opnums) to {out}.")
-    return out
+    path = str(path)
+    combine = _setting_string("combine")
+
+    def work(task: _Task) -> None:
+        task.step("reading the interface description")
+        text = adapter.read_interface_file(path)
+        report = _analyze(task, text, combine)
+        _, _, result = adapter.report_for(report, TITLE)
+        payload = json.dumps(result, indent=2) + "\n"
+        task.step("writing the result")
+        _on_main(functools.partial(_write_export, task, bv, report, payload))
+
+    return _start("exporting", work)
 
 
 def _safe(action: Callable[..., Any]) -> Callable[..., Any]:

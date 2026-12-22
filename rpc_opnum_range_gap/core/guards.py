@@ -107,7 +107,7 @@ def _bound(guard: Dict[str, Any], primary: str, fallback: str, what: str) -> int
 def _guard_interval(guard: Dict[str, Any], domain_hi: int) -> IntervalSet:
     """The closed opnum interval one guard gates (before clamping to the domain)."""
     relation = guard.get("relation")
-    if relation not in RELATIONS:
+    if not isinstance(relation, str) or relation not in RELATIONS:
         raise ParseError(f"unknown relation {relation!r}; expected one of {sorted(RELATIONS)}")
     if relation == "==":
         value = _bound(guard, "lo", "hi", "== value")
@@ -136,7 +136,7 @@ def enforced_set(
     constrain the opnum (one entry each), and ``warnings`` carries a human-readable line for
     every skipped guard so no guard is dropped silently.
     """
-    if combine not in COMBINERS:
+    if not isinstance(combine, str) or combine not in COMBINERS:
         raise ParseError(f"combine must be one of {sorted(COMBINERS)}, got {combine!r}")
     if len(guards) > MAX_GUARDS:
         raise ParseError(f"too many guards ({len(guards)}); the limit is {MAX_GUARDS}")

@@ -152,27 +152,26 @@ their authors and maintainers.
 - [Akamai RPC Toolkit](https://github.com/akamai/akamai-security-research/tree/main/rpc_toolkit)
   (Akamai, Apache-2.0) is the closest. Its IDA Hex-Rays SecurityCallbackAnalyzer
   decompiles the registered security callback and extracts the `if` conditions on the
-  `RPC_CALL_ATTRIBUTES` struct, including the ProcNum (OpNum) comparisons, as a flat list
-  of condition facts. It does not intersect those conditions into intervals, does not read
-  the dispatch-table function count, and does not report the complement of opnums that
-  escape the range. This plugin takes the derived step: it folds the ProcNum guards into
-  the enforced interval set, joins it to the dispatch-table opnum count, and reports the
-  uncovered opnum set.
+  `RPC_CALL_ATTRIBUTES` struct, including the ProcNum (OpNum) comparisons, as a list of
+  condition facts. This plugin takes such extracted ProcNum conditions further: it folds
+  them into an enforced interval set, joins it to the dispatch-table opnum count, and
+  reports the uncovered opnum set.
 - [symrpc](https://github.com/mounir-khaled/symrpc) (Mounir Elgharabawy, Apache-2.0)
   symbolically executes the security callback to extract the valid clients and extra
-  checks (SID, authentication); its focus is client gating, not the opnum complement.
+  checks (SID, authentication). This plugin works on the ProcNum checks and reports the
+  opnums they leave ungated.
 - [Marco](https://github.com/originsec/marco) (Origin Technology, open source) uses
   Binary Ninja as a decompiler backend to walk `MIDL_SERVER_INFO` dispatch tables and
-  match client opnums against the server's opnum set; it is an inclusion check for calls,
-  not a callback range-complement calculation.
+  match client opnums against the server's opnum set. This plugin computes the complement
+  of the callback's opnum range checks within the dispatch table.
 - [NtObjectManager / NtApiDotNet](https://github.com/googleprojectzero/sandbox-attacksurface-analysis-tools)
   (James Forshaw, Google Project Zero, Apache-2.0) parses RPC servers and reports whether
-  an interface has a security callback, with full NDR decode; it does not report per-opnum
-  callback coverage.
+  an interface has a security callback, with full NDR decode. This plugin adds a
+  per-opnum verdict of whether the callback's range checks cover each opnum.
 - [RpcView](https://github.com/silverf0x/RpcView) (Jean-Marie Borello et al., GPL-3.0)
   and [RPC Investigator](https://github.com/trailofbits/RpcInvestigator) (Trail of Bits,
-  Apache-2.0) explore RPC interfaces, opnums and routines; neither computes which opnums a
-  callback's range check misses.
+  Apache-2.0) explore RPC interfaces, opnums and routines. This plugin computes which
+  opnums a callback's range check leaves uncovered.
 
 No code from these projects is used; this implementation follows the publicly documented
 behavior of the Windows RPC runtime security callback (the `RPC_IF_CALLBACK` and
