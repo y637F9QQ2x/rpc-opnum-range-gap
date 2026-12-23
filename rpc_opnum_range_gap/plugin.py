@@ -141,7 +141,7 @@ def _present(bv: Any, report: adapter.GapReport, title: str, markdown: str, plai
     """Log the summary and show (or log) the report; called on the UI thread when there is a UI."""
     summary = (f"{title}: {report.uncovered_count} of {report.opnum_count} opnums escape the range "
                f"restriction (guards folded: {report.guard_count}, {report.combine})")
-    if report.baseline_opnum_count is not None:
+    if report.baseline_opnum_count is not None and report.baseline_opnum_count <= report.opnum_count:
         summary += (f"; {report.added_uncovered.cardinality()} of the {report.added.cardinality()} opnums "
                     f"added since the baseline ({report.baseline_opnum_count}) escape it")
     adapter.log("info", summary)

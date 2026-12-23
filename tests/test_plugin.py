@@ -466,6 +466,15 @@ def test_baseline_larger_than_the_table_is_logged_at_warn_level():
     assert "baseline_opnum_count 75 is larger than opnum_count 74" in warns[0]
 
 
+def test_baseline_larger_than_the_table_leaves_the_added_clause_out_of_the_summary():
+    interface = dict(CVE_INTERFACE, opnum_count=74, baseline_opnum_count=75)
+    bn.queue_response("get_text_line_input", json.dumps(interface))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
+    infos = [t for lvl, t, _g in bn.LOG if lvl == "info"]
+    assert any("opnums escape the range restriction" in t for t in infos)
+    assert not any("added since the baseline" in t for t in infos)
+
+
 def test_baseline_equal_to_the_table_logs_no_warning():
     interface = dict(CVE_INTERFACE, baseline_opnum_count=CVE_INTERFACE["opnum_count"])
     bn.queue_response("get_text_line_input", json.dumps(interface))
