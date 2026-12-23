@@ -456,6 +456,23 @@ def test_baseline_is_in_the_summary_and_the_export(tmp_path):
     assert result["added_uncovered_opnums"] == [74]
 
 
+def test_baseline_larger_than_the_table_is_logged_at_warn_level():
+    interface = dict(CVE_INTERFACE, opnum_count=74, baseline_opnum_count=75)
+    bn.queue_response("get_text_line_input", json.dumps(interface))
+    report = plugin.analyze_from_text(bn.BinaryView(b""))
+    assert report is not None and len(report.baseline_warnings) == 1
+    warns = [t for lvl, t, _g in bn.LOG if lvl == "warn"]
+    assert warns == [report.baseline_warnings[0]]
+    assert "baseline_opnum_count 75 is larger than opnum_count 74" in warns[0]
+
+
+def test_baseline_equal_to_the_table_logs_no_warning():
+    interface = dict(CVE_INTERFACE, baseline_opnum_count=CVE_INTERFACE["opnum_count"])
+    bn.queue_response("get_text_line_input", json.dumps(interface))
+    assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None
+    assert not [t for lvl, t, _g in bn.LOG if lvl == "warn"]
+
+
 def test_summary_without_a_baseline_does_not_mention_it():
     bn.queue_response("get_text_line_input", json.dumps(CVE_INTERFACE))
     assert plugin.analyze_from_text(bn.BinaryView(b"")) is not None

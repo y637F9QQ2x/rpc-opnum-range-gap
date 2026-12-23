@@ -241,7 +241,10 @@ def test_strict_relations_hex_bounds_and_baseline_raise_only_parse_error():
         produced += 1
         domain_hi = count - 1
         assert report.enforced_count + report.uncovered_count == count
-        assert len(result["warnings"]) == len(result["skipped_guards"]) + len(report.dead_warnings)
+        assert len(result["warnings"]) == (len(result["skipped_guards"]) + len(report.dead_warnings)
+                                           + len(report.baseline_warnings))
+        baseline_value = interface.get("baseline_opnum_count")
+        assert len(report.baseline_warnings) == (1 if baseline_value is not None and baseline_value > count else 0)
         for entry in result["dead_guards"]:
             guard = guards[entry["index"]]
             relation = guard["relation"]

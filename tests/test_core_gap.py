@@ -126,6 +126,22 @@ def test_baseline_not_smaller_than_the_table_adds_nothing(baseline):
     assert report.added.is_empty() and report.added_uncovered.is_empty()
 
 
+def test_baseline_larger_than_the_table_is_warned():
+    report = analyze_interface({"opnum_count": 74, "baseline_opnum_count": 75,
+                                "callback_guards": [{"relation": "range", "lo": "0x40", "hi": "0x49"}]})
+    assert report.added.is_empty() and report.added_uncovered.is_empty()
+    assert len(report.baseline_warnings) == 1
+    assert "75 is larger than opnum_count 74" in report.baseline_warnings[0]
+    assert report.all_warnings == report.baseline_warnings
+    assert report.warnings == () and report.dead_warnings == ()
+
+
+@pytest.mark.parametrize("baseline", [None, 74, 75])
+def test_baseline_not_larger_than_the_table_has_no_baseline_warning(baseline):
+    report = analyze_interface({"opnum_count": 75, "baseline_opnum_count": baseline})
+    assert report.baseline_warnings == () and report.all_warnings == ()
+
+
 def test_null_baseline_is_treated_as_absent():
     assert analyze_interface({"opnum_count": 4, "baseline_opnum_count": None}).baseline_opnum_count is None
 

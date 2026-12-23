@@ -135,6 +135,29 @@ def test_markdown_report_lists_dead_guards():
     assert "## Guards that gate no opnum" not in markdown_report(analyze_interface(CVE), "iface")
 
 
+SWAPPED = dict(CVE, opnum_count=74, baseline_opnum_count=75)
+
+
+def test_baseline_larger_than_the_table_is_warned_in_every_output():
+    report = analyze_interface(SWAPPED)
+    result = to_dict(report)
+    assert result["added_count"] == 0
+    assert len(result["warnings"]) == 1
+    assert "baseline_opnum_count 75 is larger than opnum_count 74" in result["warnings"][0]
+    markdown = markdown_report(report, "srvsvc")
+    text = plaintext_report(report, "srvsvc")
+    for rendered in (markdown, text):
+        assert "no opnum was added since the baseline" not in rendered
+        assert "larger than the current 74" in rendered and "swapped" in rendered
+    assert "Warnings:" in text and "baseline_opnum_count 75 is larger than opnum_count 74" in text
+
+
+def test_baseline_equal_to_the_table_stays_silent():
+    report = analyze_interface(dict(CVE, baseline_opnum_count=75))
+    assert to_dict(report)["warnings"] == []
+    assert "Warnings:" not in plaintext_report(report, "srvsvc")
+
+
 def test_plaintext_report_with_dead_guards_and_a_baseline():
     text = plaintext_report(analyze_interface(dict(DEAD, baseline_opnum_count=70)), "iface")
     assert "Warnings:" in text and "gates no opnum" in text

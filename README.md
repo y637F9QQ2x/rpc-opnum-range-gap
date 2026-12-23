@@ -126,11 +126,13 @@ bounds. Set the `combine` field in the description, or the default in the settin
 
 #### Guards that gate no opnum
 
-A guard whose interval holds no opnum of the dispatch table (a negative bound, an `==`
-value or `>=` bound at or beyond `opnum_count`, a range wholly past the table) gates
-nothing; with `intersection`, guards whose intersection is empty gate nothing either.
-This usually means a mis-transcribed bound or a stale `opnum_count`, and every opnum
-would then be reported uncovered. Each such guard (and an empty intersection) is
+A guard whose interval lies wholly outside `0` to `opnum_count - 1` gates nothing: `<`
+with a bound of 0 or below, `<=` or `==` with a negative value, `>` with a bound at
+`opnum_count - 1` or above, `>=` or `==` at or beyond `opnum_count`, or a range wholly
+past the table. With `intersection`, guards whose intersection is empty gate nothing
+either. This usually means a mis-transcribed bound or a stale `opnum_count`; with
+`intersection`, or when it is the only opnum guard, every opnum is then reported
+uncovered. Each such guard (and an empty intersection) is
 reported with a warning in the log, the report and the exported result; the analysis
 itself is unchanged.
 
@@ -140,7 +142,10 @@ The optional `baseline_opnum_count` is the dispatch-table size of an earlier bui
 same interface. The opnums from `baseline_opnum_count` to `opnum_count - 1` were added
 since that build, and the report singles out the added opnums that no guard covers: the
 appended-procedure shape of CVE-2022-30216, without any assumption about which side of a
-range matters. A baseline at or above `opnum_count` adds nothing.
+range matters. A baseline equal to `opnum_count` adds nothing. A baseline larger than
+`opnum_count` also adds nothing, and is reported with a warning in the log, the report
+and the exported result's `warnings` (the dispatch table shrank or the two counts are
+swapped).
 
 ```json
 {
@@ -165,7 +170,7 @@ plus derived detail:
 - `skipped_guards`: guards on another operand, skipped.
 - `dead_guards`: opnum guards that gate no opnum of the dispatch table.
 - `warnings`: one line per skipped guard, then one per dead guard (and one for an empty
-  intersection).
+  intersection), then one for a baseline larger than `opnum_count`.
 - With a `baseline_opnum_count` only: `baseline_opnum_count`, `added_intervals`,
   `added_count`, `added_uncovered_opnums`, `added_uncovered_intervals` and
   `added_uncovered_count` (the opnums added since the baseline, and those of them that no

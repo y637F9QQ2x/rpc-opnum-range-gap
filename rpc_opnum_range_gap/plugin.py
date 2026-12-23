@@ -147,6 +147,8 @@ def _present(bv: Any, report: adapter.GapReport, title: str, markdown: str, plai
     adapter.log("info", summary)
     _log_warnings(report.warnings)
     _log_dead_guards(report.dead_warnings)
+    for warning in report.baseline_warnings:
+        adapter.log("warn", warning)
     if _setting_bool("showReport"):
         adapter.show_report(bv, title, markdown, plaintext)
     else:

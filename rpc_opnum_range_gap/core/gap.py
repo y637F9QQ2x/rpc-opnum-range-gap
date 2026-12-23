@@ -45,7 +45,8 @@ class GapReport:
     ``skipped_guards`` and ``warnings`` record guards on another operand; ``dead_guards`` and
     ``dead_warnings`` record opnum guards that gate no opnum of the table (and an empty
     intersection).  ``baseline_opnum_count`` is the optional earlier dispatch size and ``added``
-    the opnums appended since it (empty without a baseline).
+    the opnums appended since it (empty without a baseline); ``baseline_warnings`` notes a
+    baseline larger than ``opnum_count`` (a shrunk table or swapped counts).
     """
 
     opnum_count: int
@@ -59,6 +60,7 @@ class GapReport:
     dead_warnings: Tuple[str, ...] = ()
     baseline_opnum_count: Optional[int] = None
     added: IntervalSet = field(default_factory=IntervalSet.empty)
+    baseline_warnings: Tuple[str, ...] = ()
 
     @property
     def fully_covered(self) -> bool:
@@ -75,8 +77,8 @@ class GapReport:
 
     @property
     def all_warnings(self) -> Tuple[str, ...]:
-        """Every warning: the skipped guards first, then the dead guards."""
-        return self.warnings + self.dead_warnings
+        """Every warning: the skipped guards first, then the dead guards, then the baseline."""
+        return self.warnings + self.dead_warnings + self.baseline_warnings
 
     @property
     def added_uncovered(self) -> IntervalSet:
@@ -134,6 +136,10 @@ def analyze_interface(interface: Dict[str, Any]) -> GapReport:
     fold = fold_guards(opnum_count, guards, combine)
     uncovered = fold.enforced.complement(0, opnum_count - 1)
     added = IntervalSet.empty() if baseline is None else IntervalSet.closed(baseline, opnum_count - 1)
+    baseline_warnings: Tuple[str, ...] = ()
+    if baseline is not None and baseline > opnum_count:
+        baseline_warnings = (f"baseline_opnum_count {baseline} is larger than opnum_count {opnum_count}: "
+                             f"the dispatch table shrank or the two counts are swapped",)
     return GapReport(
         opnum_count=opnum_count,
         enforced=fold.enforced,
@@ -146,4 +152,5 @@ def analyze_interface(interface: Dict[str, Any]) -> GapReport:
         dead_warnings=tuple(fold.dead_warnings),
         baseline_opnum_count=baseline,
         added=added,
+        baseline_warnings=baseline_warnings,
     )

@@ -104,6 +104,9 @@ def _baseline_lines(report: GapReport) -> List[str]:
     if report.baseline_opnum_count is None:
         return []
     baseline = report.baseline_opnum_count
+    if baseline > report.opnum_count:
+        return [f"Baseline dispatch table: {baseline} opnums, larger than the current {report.opnum_count}: "
+                f"the dispatch table shrank or the two counts are swapped, so no added opnum can be determined"]
     if report.added.is_empty():
         return [f"Baseline dispatch table: {baseline} opnums; no opnum was added since the baseline"]
     added_uncovered = report.added_uncovered
