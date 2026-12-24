@@ -3,8 +3,8 @@
 An RPC interface registers a dispatch table of ``opnum_count`` procedures (opnums ``0`` to
 ``opnum_count - 1``).  A security callback may gate a subset of them with range/relation checks
 on the ProcNum operand.  When a procedure is added to the dispatch table but the callback's
-range is not widened to cover it, that procedure stays reachable without the intended check -
-the shape of CVE-2022-30216 (the srvsvc "Server" service), where a function added past the
+range is not widened to cover it, that procedure stays reachable without the intended check.
+This is the shape of CVE-2022-30216 (the srvsvc "Server" service), where a function added past the
 callback's restricted opnum range remained remotely callable.
 
 :func:`analyze_interface` folds the supplied guards into the enforced opnum set
@@ -41,7 +41,7 @@ class GapReport:
     """The result of a range-gap analysis of one interface.
 
     ``enforced`` is the set of opnums the callback gates; ``uncovered`` is its complement
-    within ``[0, opnum_count - 1]`` - the opnums that escape the range restriction.
+    within ``[0, opnum_count - 1]``: the opnums that escape the range restriction.
     ``skipped_guards`` and ``warnings`` record guards on another operand; ``dead_guards`` and
     ``dead_warnings`` record opnum guards that gate no opnum of the table (and an empty
     intersection).  ``baseline_opnum_count`` is the optional earlier dispatch size and ``added``

@@ -23,7 +23,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tupl
 
 FAKE = True
 
-# --------------------------------------------------------------------------- enums (names and values of the public API)
+# ---------------------------------------------------------------------------
+# Enums (names and values of the public API)
 
 
 class Endianness(enum.IntEnum):
@@ -103,7 +104,8 @@ class MetadataStoreFlag(enum.IntFlag):
     MetadataStoreMarksAnalysisChanged = 2
 
 
-# --------------------------------------------------------------------------- shared recorder state
+# ---------------------------------------------------------------------------
+# Shared recorder state
 
 LOG: List[tuple] = []  # (level, text, logger)
 MESSAGES: List[tuple] = []  # (title, text, buttons, icon)
@@ -137,7 +139,8 @@ def reset() -> None:
 
 
 
-# --------------------------------------------------------------------------- logging
+# ---------------------------------------------------------------------------
+# Logging
 
 
 def _logger(level: str) -> Callable[..., None]:
@@ -154,7 +157,8 @@ log_error = _logger("error")
 log_alert = _logger("alert")
 
 
-# --------------------------------------------------------------------------- plugin commands
+# ---------------------------------------------------------------------------
+# Plugin commands
 
 
 class PluginCommand:
@@ -200,7 +204,8 @@ class PluginCommand:
         return matches[0]
 
 
-# --------------------------------------------------------------------------- settings
+# ---------------------------------------------------------------------------
+# Settings
 
 
 class Settings:
@@ -293,7 +298,8 @@ class Settings:
         return self._set(key, str(value), resource, "string")
 
 
-# --------------------------------------------------------------------------- background tasks
+# ---------------------------------------------------------------------------
+# Background tasks
 
 
 class BackgroundTask:
@@ -349,7 +355,8 @@ def execute_on_main_thread(func: Callable[[], Any]) -> None:
     return None
 
 
-# --------------------------------------------------------------------------- interaction
+# ---------------------------------------------------------------------------
+# Interaction
 
 
 def core_ui_enabled() -> bool:
@@ -418,7 +425,8 @@ def show_plain_text_report(title: str, contents: str) -> None:
     REPORTS.append((None, title, contents, contents))
 
 
-# --------------------------------------------------------------------------- core objects
+# ---------------------------------------------------------------------------
+# Core objects
 
 
 class Architecture:
@@ -1021,7 +1029,8 @@ class BinaryView:
 FakeBinaryView = BinaryView
 
 
-# --------------------------------------------------------------------------- C declaration parser (fake)
+# ---------------------------------------------------------------------------
+# C declaration parser (fake)
 
 _PRIMITIVES = {"int8_t": 1, "uint8_t": 1, "int16_t": 2, "uint16_t": 2, "int32_t": 4, "uint32_t": 4,
                "int64_t": 8, "uint64_t": 8, "bool": 1, "float": 4, "double": 8, "char": 1, "void": 0}

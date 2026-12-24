@@ -10,7 +10,7 @@ A bound is an integer, or a string of ``0x`` followed by one to eight hexadecima
 disassembly prints it); any other string is malformed.  The ``operand`` names which value the
 predicate constrains; a guard on anything other than the opnum does not restrict which
 procedures reach the dispatch table and is skipped (with a note).  A missing ``operand`` is
-taken as the opnum, the contract default.  Each relation maps to a closed interval of opnums the
+taken as the opnum, the default.  Each relation maps to a closed interval of opnums the
 callback gates:
 
 * ``==``   -> ``[value, value]``        (``value`` is ``lo``, or ``hi`` when ``lo`` is absent)

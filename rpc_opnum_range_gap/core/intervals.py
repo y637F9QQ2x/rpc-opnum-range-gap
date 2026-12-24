@@ -2,8 +2,8 @@
 
 An :class:`IntervalSet` is an immutable, canonical union of disjoint, non-adjacent
 closed integer intervals ``[lo, hi]`` (both ends included).  It supports the three
-set operations the range-gap analysis needs - union, intersection and complement
-within a bounded domain - plus cardinality and bounded enumeration.
+set operations the range-gap analysis needs (union, intersection and complement
+within a bounded domain), plus cardinality and bounded enumeration.
 
 The representation is kept small: overlapping and touching intervals are merged on
 construction, so a set of every opnum from 0 to 73 is the single interval

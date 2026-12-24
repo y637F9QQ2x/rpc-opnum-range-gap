@@ -1,8 +1,8 @@
 """Serialize a :class:`~.gap.GapReport` to the tool result and to human-readable reports.
 
 :func:`rpc_opnum_range_gap` is the one entry point for callers of the pure core: it takes the
-interface description and returns the result dictionary with the three contract keys
-(``enforced_opnums``, ``uncovered_opnums``, ``per_opnum_verdict``) plus the counts, the
+interface description and returns the result dictionary: the opnum lists and the per-opnum
+verdict (``enforced_opnums``, ``uncovered_opnums``, ``per_opnum_verdict``) plus the counts, the
 interval summaries, the skipped-guard and dead-guard notes and, with a baseline, the added
 opnums.  :func:`markdown_report` and
 :func:`plaintext_report` render the same report for the Binary Ninja UI.  The module is pure
@@ -50,7 +50,7 @@ def _verdict(report: GapReport) -> Dict[str, str]:
 
 
 def to_dict(report: GapReport) -> Dict[str, Any]:
-    """The full result dictionary for ``report`` (the contract keys and the derived detail).
+    """The full result dictionary for ``report`` (the opnum lists, the verdict and the derived detail).
 
     The ``baseline_opnum_count`` and ``added_*`` keys are present only when the description
     gave a baseline, so the result for a description without one keeps its earlier keys.

@@ -154,7 +154,8 @@ def test_unhashable_or_non_string_combine_is_a_parse_error(combine):
         enforced_set(10, [{"relation": "==", "lo": 1}], combine)
 
 
-# --------------------------------------------------------------------------- strict relations
+# ---------------------------------------------------------------------------
+# Strict relations
 
 
 def test_strict_less_than_guard():
@@ -198,7 +199,8 @@ def test_not_equal_is_still_an_unknown_relation():
         enforced_set(10, [{"relation": "!=", "lo": 1}])
 
 
-# --------------------------------------------------------------------------- hexadecimal bounds
+# ---------------------------------------------------------------------------
+# Hexadecimal bounds
 
 
 def test_hex_bounds_equal_their_integer_forms():
@@ -227,7 +229,8 @@ def test_hex_range_bounds_are_still_ordered():
         enforced_set(10, [{"relation": "range", "lo": "0x9", "hi": "0x2"}])
 
 
-# --------------------------------------------------------------------------- dead guards
+# ---------------------------------------------------------------------------
+# Dead guards
 
 
 @pytest.mark.parametrize("guard", [

@@ -321,7 +321,8 @@ def test_export_unreadable_file_is_reported(tmp_path):
     assert any("could not read" in t for lvl, t, _g in bn.LOG if lvl == "error")
 
 
-# --------------------------------------------------------------------------- pasted descriptions
+# ---------------------------------------------------------------------------
+# Pasted descriptions
 
 
 def test_ui_paste_uses_a_multiline_form_field(ui):
@@ -379,7 +380,8 @@ def test_non_utf8_bytes_are_decoded_with_replacement(monkeypatch, ui_on):
     assert any("not valid JSON" in t for _l, t, _g in bn.LOG)
 
 
-# --------------------------------------------------------------------------- report work
+# ---------------------------------------------------------------------------
+# Report work
 
 
 def test_report_commands_do_not_build_the_result_dictionary(monkeypatch, tmp_path, ui):
@@ -407,7 +409,8 @@ def test_export_does_not_render_the_text_reports(monkeypatch, tmp_path):
     assert json.loads(out.read_text(encoding="utf-8"))["uncovered_count"] == 65
 
 
-# --------------------------------------------------------------------------- dead guards and the baseline
+# ---------------------------------------------------------------------------
+# Dead guards and the baseline
 
 
 def test_dead_guards_are_logged_in_one_warn_line():

@@ -118,8 +118,8 @@ def test_union_fold_is_bounded_at_full_guard_scale():
     """Folding the maximum number of disjoint '==' guards stays bounded (no quadratic hang).
 
     This exercises the regime the small fuzz cases never reach: MAX_GUARDS disjoint singleton
-    guards combined with the default 'union'.  The guarantee is functional - the result is
-    correct and its interval count stays within MAX_INTERVALS - not a wall-clock budget, but a
+    guards combined with the default 'union'.  The guarantee is functional (the result is
+    correct and its interval count stays within MAX_INTERVALS), not a wall-clock budget, but a
     quadratic fold would never complete this at all.
     """
     guards = [{"relation": "==", "operand": "opnum", "lo": 2 * i} for i in range(MAX_GUARDS)]
