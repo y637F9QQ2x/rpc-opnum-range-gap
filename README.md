@@ -1,18 +1,18 @@
 # RPC Opnum Range-Gap Finder
 
-Finds the opnums of an RPC interface that escape a security callback's opnum range
-restriction. A Windows RPC interface registers a dispatch table of N procedures
-(opnums `0` to `N-1`), and an `RPC_IF_CALLBACK` security callback may gate a subset
-of them with range or relation checks on the ProcNum operand. When a procedure is
-added to the dispatch table but the callback's range is not widened to cover it, the
-new procedure stays reachable without the intended check. This is the shape of
-CVE-2022-30216 (the srvsvc "Server" service): a function added past the callback's
-restricted opnum range remained remotely callable.
+RPC Opnum Range-Gap Finder finds the opnums of an RPC interface that escape a security
+callback's opnum range restriction. A Windows RPC interface registers a dispatch table of
+N procedures (opnums `0` to `N-1`), and an `RPC_IF_CALLBACK` security callback may gate a
+subset of them with range or relation checks on the ProcNum operand. When a procedure is
+added to the dispatch table but the callback's range is not widened to cover it, the new
+procedure stays reachable without the intended check. This is the shape of CVE-2022-30216
+(the srvsvc "Server" service): a function added past the callback's restricted opnum range
+remained remotely callable.
 
-This plugin takes the ProcNum range and relation guards extracted from the security
-callback and the dispatch-table opnum count, folds the guards into the enforced
-opnum set, and reports the complement against the dispatch domain: every opnum
-covered by no range check, each flagged as a candidate that escapes the restriction.
+The plugin takes the ProcNum range and relation guards extracted from the security
+callback and the dispatch-table opnum count, folds the guards into the enforced opnum
+set and takes the complement within the dispatch table. Each opnum that no range check
+covers is reported as a candidate that escapes the restriction.
 
 ```json
 {
@@ -24,32 +24,31 @@ covered by no range check, each flagged as a candidate that escapes the restrict
 ```
 
 With this interface description the enforced set is `64-73` and the uncovered set is
-`0-63, 74` - opnum 74 is in the dispatch table but gated by no range check.
+`0-63, 74`. Opnum 74 is in the dispatch table, but no range check gates it.
 
 Everything runs locally. The plugin makes no network connections and collects no
 telemetry.
 
 ## How the analysis is driven
 
-The analysis is pure interval arithmetic over supplied facts. The ProcNum guards and
-the dispatch-table opnum count are **supplied as structured data**; the plugin never
-derives them from raw bytes. The guard facts come from reading the security callback:
-by hand from its decompiled code (Binary Ninja's HLIL view), or from a tool that
-extracts the callback's ProcNum conditions, such as Akamai's SecurityCallbackAnalyzer
-(see Prior art). The opnum count is the size of the interface's dispatch table. The core
-then computes the enforced set and its complement; the same pure core is callable from
-Python as `rpc_opnum_range_gap(interface)`.
+The analysis is pure interval arithmetic over two inputs given as structured data: the
+ProcNum guards and the dispatch-table opnum count. The guards come from reading the
+security callback, either by hand from its decompiled code (Binary Ninja's HLIL view) or
+with a tool that extracts the callback's ProcNum conditions, such as Akamai's
+SecurityCallbackAnalyzer (see Prior art). The opnum count is the size of the interface's
+dispatch table. The core computes the enforced set and its complement, and Python code
+can call the same core as `rpc_opnum_range_gap(interface)`.
 
 ## Installation
 
-Install via the Extension Manager (*Plugins > Manage Extensions*), or clone (or copy)
-this repository into the Binary Ninja user plugin folder (*Plugins > Open Plugin
-Folder...*) and restart Binary Ninja. It needs Binary Ninja build 10601 or newer and
+Install via the Extension Manager (`Plugins > Manage Extensions`), or clone (or copy)
+this repository into the Binary Ninja user plugin folder (`Plugins > Open Plugin
+Folder...`) and restart Binary Ninja. It needs Binary Ninja build 10601 or newer and
 Python 3.10 or newer. There are no third-party dependencies.
 
 ## Usage
 
-All commands are under *Plugins > RPC Opnum Range-Gap Finder* and in the command
+All commands are under `Plugins > RPC Opnum Range-Gap Finder` and in the command
 palette. Each takes an interface description as JSON: an object with an integer
 `opnum_count` and a list `callback_guards`, with optional `combine` and
 `baseline_opnum_count` fields.
@@ -58,7 +57,7 @@ palette. Each takes an interface description as JSON: an object with an integer
 | --- | --- |
 | `Plugins > RPC Opnum Range-Gap Finder > Analyze Interface from File...` | Loads a JSON interface description and reports the opnums that escape the callback's range restriction. |
 | `Plugins > RPC Opnum Range-Gap Finder > Analyze Interface from Text...` | Reads a JSON interface description pasted into a multi-line text field (a single text line when Binary Ninja runs without its UI) and reports the same. |
-| `Plugins > RPC Opnum Range-Gap Finder > Analyze File and Export Result...` | Analyzes a JSON interface description and writes the full result (the contract keys, the counts and the interval summaries) to a JSON file. |
+| `Plugins > RPC Opnum Range-Gap Finder > Analyze File and Export Result...` | Analyzes a JSON interface description and writes the full result (the opnum lists, the per-opnum verdict, the counts and the interval summaries) to a JSON file. |
 
 The report lists the uncovered opnums (the finding), the enforced opnum ranges, the
 counts, any guards that were skipped because they do not constrain the opnum, and any
@@ -113,10 +112,11 @@ an `operand` that is not a string is not.
   the compared constant is `hi`).
 - A `switch` on the opnum (or a jump table) is one `==` guard per case, or one `range`
   guard per run of consecutive cases, combined by `union`.
-- The guards describe the opnums the callback's check applies to. The plugin cannot tell
-  whether a check allows or denies them: it reports the opnums the given guards leave
-  out. When a callback denies everything outside an allow-list, the denial applies to
-  the opnums outside the list, so give guards for those opnums.
+
+The guards describe the opnums the callback's check applies to. The plugin cannot tell
+whether a check allows or denies them: it reports the opnums the given guards leave out.
+When a callback denies everything outside an allow-list, the denial applies to the opnums
+outside the list, so give guards for those opnums.
 
 Several guards are folded together by `union` (the default): each guard gates its own
 opnums and the enforced set is their union, which matches a callback that gates opnums
@@ -132,9 +132,8 @@ with a bound of 0 or below, `<=` or `==` with a negative value, `>` with a bound
 past the table. With `intersection`, guards whose intersection is empty gate nothing
 either. This usually means a mis-transcribed bound or a stale `opnum_count`; with
 `intersection`, or when it is the only opnum guard, every opnum is then reported
-uncovered. Each such guard (and an empty intersection) is
-reported with a warning in the log, the report and the exported result; the analysis
-itself is unchanged.
+uncovered. Each such guard (and an empty intersection) is reported with a warning in the
+log, the report and the exported result; the analysis itself is unchanged.
 
 #### Baseline (opnums added since an earlier build)
 
@@ -159,8 +158,7 @@ Here opnum 74 is reported as added since the baseline and uncovered.
 
 ### Result
 
-`Analyze File and Export Result...` writes a JSON object with the three contract keys
-plus derived detail:
+`Analyze File and Export Result...` writes a JSON object with these keys:
 
 - `enforced_opnums`, `uncovered_opnums`: the explicit opnum lists.
 - `per_opnum_verdict`: `{opnum: "covered" | "uncovered"}` for every opnum of the table.
@@ -178,7 +176,7 @@ plus derived detail:
 
 ## Settings
 
-Under *Settings > RPC Opnum Range-Gap Finder*:
+Under `Settings > RPC Opnum Range-Gap Finder`:
 
 | Key | Title | Default | Meaning |
 | --- | --- | --- | --- |
@@ -210,15 +208,14 @@ result["uncovered_opnums"][-1]   # 74
 ```
 
 Malformed input (a non-integer opnum count or baseline, an unknown relation, a malformed
-hex bound, a reversed range, an opnum count beyond the dispatch limit) raises `core.ParseError` (a `ValueError`) and
-nothing else.
+hex bound, a reversed range, an opnum count beyond the dispatch limit) raises
+`core.ParseError` (a `ValueError`) and nothing else.
 
 ## Limitations
 
-- The plugin computes the range gap from supplied facts; it does not disassemble the
-  security callback to extract the ProcNum guards itself. The guards and the opnum count
-  come from reading the callback and the interface (by hand or with any tool that
-  produces them) and are handed in as structured data.
+- The plugin does not disassemble the security callback to extract the ProcNum guards
+  itself. The guards and the opnum count come from reading the callback and the
+  interface, by hand or with any tool that produces them.
 - The relations are `==`, `<`, `<=`, `>`, `>=` and `range`. A `!=` comparison is not a
   relation here; express the opnums it gates as two ranges.
 - Only guards on the ProcNum/opnum operand constrain the result. A guard on another
@@ -269,8 +266,8 @@ Project Zero, Jean-Marie Borello, Trail of Bits or Vector 35.
 
 The tests run without Binary Ninja: `tests/fake_binaryninja` stands in for the API calls
 the plugin makes, and `tests/conftest.py` puts it on `sys.path`.
-`tests/test_api_conformance.py` keeps that stand-in honest: when a Binary Ninja
-installation is found (or `BN_PYTHON_API` points at one), it parses the real Python API
+`tests/test_api_conformance.py` checks that stand-in against the real API: when a Binary
+Ninja installation is found (or `BN_PYTHON_API` points at one), it parses the real Python API
 with `ast` and checks the signatures, property names, enum values and exports the plugin
 relies on; without an installation it is skipped.
 
